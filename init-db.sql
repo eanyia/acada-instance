@@ -37,3 +37,9 @@ INSERT INTO employees (name, email, department, phone, position) VALUES
 ('Mike Johnson', 'mike.johnson@acadalearning.com', 'Training', '+1-587-574-2235', 'Training Instructor'),
 ('Mike agbalumo', 'mike.agbalumo@acadalearning.com', 'Training', '+1-587-574-2236', 'Training Instructor'),
 ('Emily Davis', 'emily.davis@acadalearning.com', 'HR', '+1-587-574-2237', 'HR Manager');
+('Chuks Class Captain', 'class.captain@acadalearning.com', 'Development', '+1-587-574-2237', 'DevOps Specialist');
+('Cosmos Asst Class Captain', 'cossy.asstccapt@acadalearning.com', 'Dev Team', '+1-587-574-2237', 'Cloud Engineer');
+('Onome Vera', 'onome.vera@acadalearning.com', 'SRE', '+1-587-574-2237', 'SRE Specialist');
+('Peace Ofure', 'peace.ofure@acadalearning.com', 'ECR', '+1-587-574-2237', 'ECR Specialist');
+('Victor Victory', 'victor.victory@acadalearning.com', 'HR', '+1-587-574-2237', 'Clouds System Administrator');
+('Emmanuel Mani', 'emmanuel.mani@acadalearning.com', 'DEV Team', '+1-587-574-2237', 'DevSecOps');
