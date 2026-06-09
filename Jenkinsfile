@@ -1,93 +1,114 @@
 pipeline{
-    agent {
-        label 'acada-node'
+    agent any
+    tools{
+        maven 'mvn_3.9'
     }
-    tools {
-        maven 'mvn3.9'
+    environment{
+        deploy_DB= "true"
+        DB_HOST   = "18.191.228.137"
+        APP_HOST  = "18.217.37.63"
     }
-    environment {
-        DEPLOY_DB = 'True'
-        DB_HOST = '3.96.167.29'
-        NEXUS_HOST = "15.222.6.124"
-        SONARQUBE_HOST = "15.222.233.235"
-        APP_HOST = "99.79.41.129"
-       
-    }
-    stages {
-        stage('Git checkout'){
+    stages{
+        stage("Github Checkout"){
             steps{
-             git branch: 'main', changelog: false, credentialsId: 'git-hub', url: 'https://github.com/udodi05/acada-webapp.git'               
+                git branch: 'main', url: 'https://github.com/eanyia/acada-instance.git'
             }
         }
-        stage('Sonar Scan') {
+        stage("Sonar Scan"){
             steps{
-                    withCredentials([string(credentialsId: 'sonarqube_token', variable: 'SONAR_TOKEN')]) {
-                        sh 'mvn clean verify sonar:sonar -Dsonar.projectName=Acada-webapp -Dsonar.host.url=http://${SONARQUBE_HOST}:9000 -Dsonar.token=${SONAR_TOKEN} -Dsonar.qualitygate.wait=true'
+                withCredentials([string(credentialsId: 'sonar_token', variable: 'SONAR_TOKEN')]) {
+                  sh """
+                    mvn clean verify sonar:sonar \
+                    -Dsonar.projectKey=acada-webapp \
+                    -Dsonar.projectName='acada-webapp' \
+                    -Dsonar.host.url=http://18.117.217.0:9000 \
+                    -Dsonar.token=${SONAR_TOKEN}
+                  """
                 }
             }
         }
-        stage('Image Build | Push | Deploy to Nexus Repository') {
-            parallel {
-                stage('Image Build') {
-                    steps{
-                        withCredentials([usernamePassword(credentialsId: 'nexus-creds', passwordVariable: 'NEXUS_PASSWORD', usernameVariable: 'NEXUS_USER')]) {
-                            sh 'echo ${NEXUS_PASSWORD} | docker login ${NEXUS_HOST}:90 -u ${NEXUS_USER} --password-stdin'
-                            sh 'docker build -t ${NEXUS_HOST}:90/acada-repo/acada-webapp:v1 .'
-                            sh 'docker push ${NEXUS_HOST}:90/acada-repo/acada-webapp:v1'
+        stage("Maven Packaging"){
+            steps{
+                // sh 'docker run --rm -v ./:/tmp/acada-webapp -w /tmp/acada/webapp maven:latest mvn clean package && echo "Build Successful"'
+                sh 'mvn clean package'
+            }
+        }
+        stage("Image Build and Push"){
+            steps{
+               withCredentials([usernamePassword(credentialsId: 'ea227241-287a-4d00-9ec1-41624eb76aed', passwordVariable: 'DOCKERHUB_PASS', usernameVariable: 'DOCKERHUB_USER')]) {
+                   sh 'echo ${DOCKERHUB_PASS} | docker login -u ${DOCKERHUB_USER} --password-stdin'
+                }
+                sh 'docker build -t eanyia/acada-webapp:vs1.1 .'
+                sh 'docker push eanyia/acada-webapp:vs1.1'
+            }
+        }
+        stage ("Archive Artefacts"){
+            steps{
+                withCredentials([usernamePassword(credentialsId: 'nexus-cred', passwordVariable: 'NEXUS_PASSWORD', usernameVariable: 'NEXUS_USER')]) {
+                   sh 'mvn deploy -Drepo.login=${NEXUS_USER} -Drepo.pwd=${NEXUS_PASSWORD} -s settings.xml'
+                }
+                
+            }
+        }
+        stage("Deploy: DB"){
+            steps{
+                script{
+                    if(deploy_DB == "true"){
+                        withCredentials([usernamePassword(credentialsId: 'DB-Password', passwordVariable: 'POSTGRES_PASS', usernameVariable: 'POSTGRES_USER')]) {
+                            sh """
+                            echo 'POSTGRES_USER=${POSTGRES_USER}'      > .env
+                            echo 'POSTGRES_PASSWORD=${POSTGRES_PASS}' >> .env
+                            """
+                        }
+                        withCredentials([sshUserPrivateKey(credentialsId: 'DB-HOST', keyFileVariable: 'DB_SSH_KEY', usernameVariable: 'DB_SSH_USER')]) {
+                            sh "ssh -o StrictHostKeyChecking=no -i ${DB_SSH_KEY} ${DB_SSH_USER}@${DB_HOST} 'mkdir -p ~/web-app-db/'"
+                            sh "scp -o StrictHostKeyChecking=no -i ${DB_SSH_KEY} .env init-db.sql ${DB_SSH_USER}@${DB_HOST}:~/web-app-db/"
+                        sh """
+                          ssh -o StrictHostKeyChecking=no -i ${DB_SSH_KEY} ${DB_SSH_USER}@${DB_HOST} '
+                            docker rm -f acada-postgres || true
+                            docker run -d \\
+                              --name acada-postgres \\
+                              -p 5432:5432 \\
+                              -v ~/web-app-db/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql \\
+                              --env-file ~/web-app-db/.env \\
+                              postgres:15-alpine
+                           '
+                         """
                         }
                     }
                 }
-                stage('Deploy to Nexus Repo') {
-                    steps{
-                        withCredentials([usernamePassword(credentialsId: 'nexus-creds', passwordVariable: 'NEXUS_PASSWORD', usernameVariable: 'NEXUS_USER')]) {
-                            sh 'mvn deploy -Drepo.login=${NEXUS_USER} -Drepo.pwd=${NEXUS_PASSWORD} -s settings.xml'
-                        }
-                    }
-                }
             }
+
         }
-        stage('Deploy Database') {
-            when {
-                environment name: 'DEPLOY_DB', value: 'True'
-            }
+        stage("Deploy App"){
             steps{
                 withCredentials([
-                    usernamePassword(credentialsId: 'db_creds', passwordVariable: 'DB_PASSWORD', usernameVariable: 'DB_USER'),
-                    sshUserPrivateKey(credentialsId: 'ec2-creds', keyFileVariable: 'EC2_KEY', usernameVariable: 'EC2_USER')
+                    usernamePassword(credentialsId: 'ea227241-287a-4d00-9ec1-41624eb76aed', passwordVariable: 'DOCKERHUB_PASS', usernameVariable: 'DOCKERHUB_USER'),
+                    usernamePassword(credentialsId: 'DB-Password', passwordVariable: 'POSTGRES_PASS', usernameVariable: 'POSTGRES_USER')
                     ]){
-                        sh 'echo "POSTGRES_USER=$DB_USER" > .db_env'
-                        sh 'echo "POSTGRES_PASSWORD=$DB_PASSWORD" >> .db_env'
-                        sh 'ssh -o StrictHostKeyChecking=no -i ${EC2_KEY} ${EC2_USER}@${DB_HOST} "mkdir ~/web-app-db/" || true'
-                        sh 'scp -o StrictHostKeyChecking=no -i ${EC2_KEY} init-db.sql .db_env deploy_db.sh ${EC2_USER}@${DB_HOST}:~/web-app-db/'
-                        sh 'ssh -o StrictHostKeyChecking=no -i ${EC2_KEY} ${EC2_USER}@${DB_HOST} "bash ~/web-app-db/deploy_db.sh"'
-                }
-            }
-        }
-        stage('Deploy Application') {
-            steps{
-                    withCredentials([
-                        usernamePassword(credentialsId: 'db_creds', passwordVariable: 'DB_PASSWORD', usernameVariable: 'DB_USER'),
-                        usernamePassword(credentialsId: 'nexus-creds', passwordVariable: 'NEXUS_PASSWORD', usernameVariable: 'NEXUS_USER'),
-                        sshUserPrivateKey(credentialsId: 'ec2-creds', keyFileVariable: 'EC2_KEY', usernameVariable: 'EC2_USER'),
-                        string(credentialsId: 'smtp_creds', variable: 'SMTP_PASSWORD'),
-                    ]) {
-                        sh 'echo "DB_HOST=${DB_HOST}" > .app_env'
-                        sh 'echo "DB_PORT=5432" >> .app_env'
-                        sh 'echo "DB_NAME=acada_db" >> .app_env'
-                        sh 'echo "DB_USERNAME=$DB_USER" >> .app_env'
-                        sh 'echo "DB_PASSWORD=$DB_PASSWORD" >> .app_env'
-                        sh 'echo "NEXUS_USER=$NEXUS_USER" >> .app_env'
-                        sh 'echo "NEXUS_PASSWORD=$NEXUS_PASSWORD" >> .app_env'
-                        sh 'echo "NEXUS_HOST=$NEXUS_HOST" >> .app_env'
-                        sh 'echo "SMTP_HOST=smtp.gmail.com" >> .app_env'
-                        sh 'echo "SMTP_PORT=587" >> .app_env'
-                        sh 'echo "SMTP_USERNAME=kelechi.ifediniru@gmail.com" >> .app_env'
-                        sh 'echo "SMTP_PASSWORD=$SMTP_PASSWORD" >> .app_env'
-                        sh 'echo "SMTP_FROM_EMAIL=kelechi.ifediniru@gmail.com" >> .app_env'
-                        sh 'ssh -o StrictHostKeyChecking=no -i ${EC2_KEY} ${EC2_USER}@${APP_HOST} "mkdir ~/web-app/" || true'
-                        sh 'scp -o StrictHostKeyChecking=no -i ${EC2_KEY} .app_env deploy_app.sh haproxy.cfg ${EC2_USER}@${APP_HOST}:~/web-app/'
-                        sh 'ssh -o StrictHostKeyChecking=no -i ${EC2_KEY} ${EC2_USER}@${APP_HOST} "bash ~/web-app/deploy_app.sh"'
+                      sh """
+                    echo 'DB_HOST=${DB_HOST}'           > .env
+                    echo 'DB_PORT=5432'                >> .env
+                    echo 'DB_NAME=acada_db'            >> .env
+                    echo 'DB_USERNAME=${POSTGRES_USER}' >> .env
+                    echo 'DB_PASSWORD=${POSTGRES_PASS}' >> .env
+                      """
+                      withCredentials([sshUserPrivateKey(credentialsId: 'DB-HOST', keyFileVariable: 'APP_SSH_KEY', usernameVariable: 'APP_SSH_USER')]) {
+                        sh "ssh -o StrictHostKeyChecking=no -i ${APP_SSH_KEY} ${APP_SSH_USER}@${APP_HOST} 'mkdir -p ~/web-app/'"
+                        sh "scp -o StrictHostKeyChecking=no -i ${APP_SSH_KEY} .env ${APP_SSH_USER}@${APP_HOST}:~/web-app/"
+                        sh """
+                          ssh -o StrictHostKeyChecking=no -i ${APP_SSH_KEY} ${APP_SSH_USER}@${APP_HOST} \
+                            'echo ${DOCKERHUB_PASS} | docker login -u ${DOCKERHUB_USER} --password-stdin && \
+                            docker rm -f acada-webapp || true && \
+                            docker pull eanyia/acada-webapp:vs1.1 && \
+                            docker run -d \\
+                              --name acada-webapp \\
+                              -p 8080:8080 \\
+                              --env-file ~/web-app/.env \\
+                              eanyia/acada-webapp:vs1.1'
+                        """
                     }
+                }
             }
         }
     }
