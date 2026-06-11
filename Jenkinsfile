@@ -29,7 +29,7 @@ pipeline{
         }
         stage("Maven Packaging"){
             steps{
-                // sh 'docker run --rm -v ./:/tmp/acada-webapp -w /tmp/acada/webapp maven:latest mvn clean package && echo "Build Successful"'
+                // sh 'docker run --rm -v ./:/tmp/acada-webapp -w /tmp/acada-webapp maven:latest mvn clean package && echo "Build Successful"'
                 sh 'mvn clean package'
             }
         }
